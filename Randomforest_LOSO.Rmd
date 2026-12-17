@@ -3,8 +3,8 @@
 ```{r setup}
 Sys.setlocale('LC_CTYPE','Chinese_China.utf8')
 root <- 'F:/sunxiao_work/SARS-continuous'
-project <- file.path(root,'中日项目交接/中日项目交接')
-out <- file.path(root,'文章写作/第五次修改-w/model/MOFA_all_features_median_screen_ntree300_run_last')
+project <- file.path(root,'SARS')
+out <- file.path(root,'/MOFA_all_features_median_screen_ntree300_run_last')
 mofa_max_factors <- 10L    
 mofa_drop_r2 <- 0.01      
 rf_ntree <- 500L          
@@ -15,7 +15,7 @@ screen_p_cutoff <- 0.05
 use_fdr <- FALSE         
 host_rule <- 'original_spearman_direction_consistency' 
 python <- 'C:/Users/Lenovo/.cache/codex-runtimes/codex-primary-runtime/dependencies/python/python.exe'
-python_packages <- file.path(root,'文章写作/第五次修改-w/model/python_packages')
+python_packages <- file.path(root,'/python_packages')
 dir.create(out,recursive=TRUE,showWarnings=FALSE)
 suppressPackageStartupMessages({library(DESeq2);library(randomForest);library(pROC);library(reticulate)})
 use_python(python,required=TRUE)
@@ -71,7 +71,7 @@ stopifnot(nrow(hc)>0,nrow(dn)>0,nrow(rn)>0,nrow(dc)>0,
           all(is.finite(Y)),all(is.finite(Ypseudo)))
 for(x in list(hc,dn,rn,dc)){
  if(is.null(rownames(x)) || anyDuplicated(rownames(x)))
-  stop('特征名缺失或重复：请先回到上游汇总/修复数据，避免使用错误的基因或物种')
+  stop('WRONG')
 }
 write.csv(data.frame(gene=host_candidate_genes),
  file.path(out,'original_host_candidate_genes.csv'),row.names=FALSE)
@@ -84,17 +84,6 @@ write.csv(data.frame(
  file.path(out,'full_feature_source_audit.csv'),row.names=FALSE)
 
 ```
-
-## 2. 从原免疫相关宿主候选集合及现有物种中，仅用训练折26人筛选
-
-重要区别：每折仅根据训练者的表达量/丰度决定**合格特征集**，再使用这26人的T2载量进行关联分析。
-不能先在全27人筛出560/35再做LOOCV。
-
-- 宿主：原完整免疫相关候选基因集合中，Spearman名义P<0.05且相关方向与训练者零/非零组均值差一致。最终条件与原host_analysis.Rmd一致；不要求Wilcoxon显著。
-- DNA：`op_dna_species` 的全部行，训练者相对丰度>0.1%（至少一人），Spearman(T2 `psedo1`) 或 Wilcoxon(T2中位数高/低组)。
-- RNA：`op_rna_species` 的全部行，训练者相对丰度>1%（至少一人），Spearman(T2连续载量) 或 Wilcoxon(T2中位数高/低组)。
-- 原始 `MOFA.Rmd` 最终用于微生物视图的是DNA物种**计数**经CLR转换。为与原分析可比，仍然从 `DNA_species_count` 取所选物种计数。RNA-only且无DNA计数的物种在日志中标记，不能冒充其有DNA计数。
-- 宿主固定名义P<0.05加方向一致性；use_fdr仅影响微生物筛选。无特征时停止，不根据AUC改参数。
 
 ```{r screening}
 association_tests <- function(x, response, tr, case_group, include_wilcox=TRUE){
@@ -125,7 +114,7 @@ screen_features <- function(tr){
   # Wilcoxon uses the SAME median-defined high/low groups as the RF target.
   case_group <- as.character(train_label[tr]) == '1'
   stopifnot(any(case_group),any(!case_group))
-  # 仅看这26人是否超过预先规定的检测/丰度阈值
+ 
   # Original host screening has no additional CPM>5 filter at this stage.
   good_genes <- rep(TRUE,nrow(hc))
   good_dna <- rowSums(dn[,tr,drop=FALSE] > dna_abundance_min) >= 1L
@@ -170,12 +159,6 @@ screen_features <- function(tr){
        host_tests=h,dna_tests=d,rna_tests=r,audit=audit)
 }
 ```
-
-## 3. 冻结训练集VST
-
-下方公式对应本机DESeq2的getVarianceStabilizedData。
-local分支冻结整个变换函数，而非只冻结dispersionFunction。
-函数首先验证它对训练数据的结果与DESeq2内置结果一致，再用于测试者。
 
 ```{r frozen_vst}
 freeze_vst <- function(d){
@@ -231,14 +214,6 @@ prepare_host <- function(raw,tr,j){
 }
 ```
 
-## 4. 只拟合训练者MOFA、逐折自动选因子，并投影测试者
-
-MOFA每折初始化最多10个因子，训练期间按 `dropR2=0.01` 过滤不活跃因子；之后用训练所得 `Z` 的实际列数 `k` 决定该折随机森林的输入维数。
-
-不调用原保存的全27人模型因子。W、Z和Tau全部从本折同一个Python后端读取，避免因子重新排序。
-输出选择特征数和MOFA实际保留特征数，二者可能因训练集零丰度/无方差过滤而不同。
-测试者不参与MOFA训练、中心化或缩放参数估计；高斯后验使用权重二阶矩。本诊断版使用同一投影公式获取训练者和测试者因子表示，并保存投影相对于MOFA原始Z的相关性、斜率、截距和RMSE。
-
 ```{r mofa}
 fit_fold <- function(h,m,tr,j){
  arrays<-list(host=h,microbiome=m)
@@ -261,10 +236,9 @@ fit_fold <- function(h,m,tr,j){
  nodes<-ent$model$getNodes()
  w<-nodes[['W']]$getExpectations();z<-as.matrix(nodes[['Z']]$getExpectation())
  tau<-nodes[['Tau']]$getExpectations();k<-ncol(z)
- if(is.null(k) || k<1L) stop('MOFA没有保留因子，fold=',j,
-      '。请检查本折训练数据与预设dropR2阈值。')
+ if(is.null(k) || k<1L) stop('MOFA，fold=',j,
+      'check')
  stopifnot(nrow(z)==length(tr),k<=mofa_max_factors)
- # 投影/随机森林后续维度使用实际k；不再假设固定为6
  precision<-diag(k);rhs<-matrix(0,k,n)
  for(ii in seq_along(arrays)){
   ww<-as.matrix(w[[ii]][['E']]);ww2<-as.matrix(w[[ii]][['E2']])
@@ -320,15 +294,9 @@ fit_fold <- function(h,m,tr,j){
 }
 ```
 
-## 5. 单组学随机森林：仅使用本折筛选出的对应组学
-
-这里使用前面同一折计算出的 `host$matrix`（冻结VST）及 `micro`（CLR）。
-模型不会重新筛选整队列特征，也不会读取测试者标签。
-
 ```{r single_omics}
 fit_single_rf <- function(x,tr,j,model_name) {
  stopifnot(is.matrix(x), ncol(x)==n, model_name %in% c('Host','Microbiome'))
- # 与MOFA一致：仅按训练者方差过滤，测试者不能参与过滤。
  usable <- apply(x[,tr,drop=FALSE],1,function(a) all(is.finite(a)) && sd(a)>1e-8)
  x <- x[usable,,drop=FALSE]
  if(nrow(x)==0) stop('No usable ',model_name,' features in fold ',j)
@@ -357,12 +325,6 @@ fit_single_rf <- function(x,tr,j,model_name) {
 }
 ```
 
-## 6. 运行27折，并保存三个模型的逐人预测
-
-三个模型使用相同的 `tr` 和 `j`，**Microbiome-only/Host-only 不使用 MOFA 因子**。
-`fold_feature_counts.csv` 将同时记录三组模型每折实际使用的特征数量。
-每完成一折就保存一次进度；如筛选后任一组学无可用特征，沿用原文件的策略直接停止，不擅自改用top-N。
-
 ```{r loocv}
 predictions <- data.frame(
  Name=ids,training_label=train_label,
@@ -381,7 +343,6 @@ for(j in seq_len(n)){
   data.frame(fold=j,held_out=ids[j],selected$audit))
  write.csv(fold_screening_audit,
   file.path(out,'fold_screening_audit.csv'),row.names=FALSE)
- # 即使某折没有选到任何特征，也先保存完整检验表以便排查
  prefix <- file.path(out,sprintf('fold_%02d',j))
  write.csv(selected$host_tests,paste0(prefix,'_host_tests.csv'),row.names=FALSE)
  write.csv(selected$dna_tests,paste0(prefix,'_dna_tests.csv'),row.names=FALSE)
@@ -401,13 +362,12 @@ for(j in seq_len(n)){
  )
  saveRDS(feature_records,file.path(out,'fold_selected_features.rds'))
 
- # 同一组已筛特征、同一次预处理供三个模型使用。
  host <- prepare_host(hc[selected$genes,,drop=FALSE],tr,j)
  micro_raw <- dc[selected$taxa,,drop=FALSE]
  micro_raw <- micro_raw[rowSums(micro_raw[,tr,drop=FALSE])>0,,drop=FALSE]
  if(nrow(micro_raw)==0) stop('No nonzero microbes in fold ',j)
  micro <- log(micro_raw+1)
- micro <- sweep(micro,2,colMeans(micro),'-') # 每个样本的CLR
+ micro <- sweep(micro,2,colMeans(micro),'-') 
 
  ans_mofa <- fit_fold(host$matrix,micro,tr,j)
  ans_host <- fit_single_rf(host$matrix,tr,j,'Host')
@@ -445,7 +405,6 @@ for(j in seq_len(n)){
   'MOFA_initial_factors','MOFA_dropR2','MOFA_factors','RF_ntree')],
   file.path(out,'MOFA_factors_selected_by_fold.csv'),row.names=FALSE)
  write.csv(predictions,file.path(out,'three_model_LOOCV_predictions.csv'),row.names=FALSE)
- # 保留原单模型预测文件名，避免使用者旧脚本读取失败。
  write.csv(data.frame(Name=predictions$Name,
   training_label=predictions$training_label,
   evaluation_label=predictions$evaluation_label,
@@ -459,14 +418,6 @@ for(j in seq_len(n)){
 }
 counts_by_fold
 ```
-
-## 7. 三模型 ROC、AUC、95% CI 与输出
-
-以下均使用**27个未参与其对应折训练的预测概率**。
-95% CI 是固定逐人LOOCV预测/标签对的2000次分层bootstrap区间；
-bootstrap并没有重跑特征筛选、MOFA和RF，因此不代表整个模型开发过程的置信区间。
-
-ROC与AUC统一使用和随机森林训练相同的 `viral_load_t2` **中位数高/低二分类标签**。输出CSV将记录训练/评价标签和实际中位数阈值。
 
 ```{r roc}
 model_names <- c('MOFA','Host','Microbiome')
@@ -524,20 +475,3 @@ performance
 draw()
 capture.output(sessionInfo(),file=file.path(out,'sessionInfo.txt'))
 ```
-
-## 8. 全特征筛选、投影诊断及结果边界
-
-- 宿主恢复原完整免疫相关候选集合（预期约3370个，以实际对象为准），不是560个显著基因。每折26人独立重新筛选；无额外宿主CPM阈值。DNA/RNA仍从本版本既有矩阵出发。
-- 宿主在原候选集合直接进行折内关联筛选；微生物在训练内做丰度预过滤后关联筛选。最终基因数和物种数逐折变化；具体见 `fold_screening_audit.csv`。
-- RNA中显著、但DNA计数矩阵不存在的物种会被审计，不会伪造DNA计数。若你的科学目标要求把RNA-only物种作为分类输入，需要另行明确建立RNA表达特征视图，不能在此静默混用。
-- 必须检查 `hrna_symbol`、`op_dna_species`、`op_rna_species` 是否已被上游结局信息预先过滤；本版从这些**已存在的处理后矩阵**起步，并非对原始reads的完全端到端LOOCV。
-- `MOFA_projection_diagnostics_all_folds.csv` 汇总每折原始MOFA Z与高斯后验投影的相关性、线性斜率、截距及RMSE。投影若在训练者上与Z高度相关，但斜率明显偏离1，则原版确实存在训练/测试尺度不匹配风险。
-- 本版把训练和测试输入统一为自定义高斯后验投影。它解决**数值表示的一致性**，但不能保证投影就是MOFA2的精确后验，也不能保证AUC必然上升。
-- MOFA每折初始化最多10个因子，按26名训练者的数据应用 `dropR2=0.01` 自动剔除低贡献因子；实际数量存于 `MOFA_factors_selected_by_fold.csv`，并非按留出者AUC优化K。
-- 三个随机森林（MOFA、Host-only、Microbiome-only）均使用 `ntree=300`，参数应在分析前固定，不应根据AUC反复调参。
-- 训练、预测概率、ROC和AUC统一使用T2载量中位数高/低分组：`viral_load_t2 < cutoff`为0；`viral_load_t2 >= cutoff`为1，详见 `T2_median_binary_labels.csv`。
-- 特征筛选保留Spearman与Wilcoxon的组合规则；Spearman使用连续载量，Wilcoxon使用中位数高/低组。二者均只在训练折执行。
-- **局限：**中位数由全27人T2结局回顾性计算，故阈值本身也利用了留出者结局信息，不能声称这是完全无泄露的前瞻性LOOCV。严格检验应预先或借助外部样本规定cutoff。
-- 基于27人的样本量较小，且需要确认上游候选特征集是否由全队列结局筛出；LOOCV性能仍应作为探索性结果解释。
-- MOFA、Host、Microbiome三者比较具有相同的受试者拆分和训练规则，但只有在外部上游候选特征并非按全队列结局筛选时，才能进一步主张整个筛选流程未发生结局信息泄露。
-- 本Rmd为可在用户原Windows项目环境运行的代码。没有本地 `2025.RData`、DESeq2及mofapy2的可运行环境，无法在此文件中预填真实AUC结果。
