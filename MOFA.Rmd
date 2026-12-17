@@ -1,11 +1,4 @@
----
-title: "MOFA"
-author: "Jing Yang"
-date: "2025-01-23"
-output: html_document
-editor_options: 
-  chunk_output_type: console
----
+
 
 ## MOFA！
 
